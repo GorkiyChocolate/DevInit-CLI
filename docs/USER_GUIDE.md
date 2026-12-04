@@ -1,13 +1,13 @@
 # DevInit CLI — User Guide
 
-**Version context:** `1.0.0-rc.2` development snapshot. Release packaging and installation are undergoing validation.
+**Version context:** `1.0.0`. Release packaging and installation are undergoing validation.
 
 DevInit is a CLI-first generator for infrastructure configuration files. It reads `compile.yaml`, resolves built-in recipes and optional presets, checks supported rules, then writes Docker Compose, Kubernetes, and CI/CD configuration files. It does not deploy infrastructure.
 
 
 ## 1. Install
 
-DevInit `1.0.0-rc.2` provides Linux and Windows
+DevInit `1.0.0` provides Linux and Windows
 release packaging. Automated installers are currently
 undergoing pre-release validation.
 
@@ -72,6 +72,13 @@ devinit compile
 DevInit does not overwrite existing output files by
 default. Use `--force` only when replacement is intended.
 
+DevInit stages generated files before installation
+and attempts to roll back recoverable write failures.
+Existing files are protected unless `--force` is
+explicitly supplied.
+
+This mechanism does not guarantee recovery after
+unexpected termination or power loss.
 
 ## 2. First project
 
@@ -104,7 +111,21 @@ services:
     version: "17"
 ```
 
-The packaged recipe expects `POSTGRES_PASSWORD` when Compose resolves the output. Provide it via your local environment or a properly protected secrets workflow; never commit live credentials.
+
+DevInit automatically generates a secure
+`POSTGRES_PASSWORD` in `.env.devinit`.
+
+Start the generated infrastructure with:
+
+```bash
+docker compose --env-file .env.devinit up -d
+```
+
+Existing passwords are preserved during subsequent
+compilation, including `compile --force`.
+
+Never commit `.env.devinit` to version control.
+
 
 ## 3. Existing project: Dockerfile discovery
 

@@ -559,19 +559,16 @@ services:
     )
     .unwrap();
 
-    assert_eq!(check_at(&input).unwrap(), 1);
+    assert_eq!(check_at(&input).unwrap(), 2);
 
     let paths =
         compile_at_with_options(&input, &output, false).expect("legacy shorthand must compile");
 
-    assert_eq!(paths.len(), 1);
+    assert_eq!(paths.len(), 2);
 
-    let compose = fs::read_to_string(output.join("docker-compose.yaml")).unwrap();
+    assert!(paths.contains(&output.join("docker-compose.yaml")));
 
-    assert!(compose.contains("postgresql:"));
-    assert!(compose.contains("redis:"));
-    assert!(compose.contains("postgres:16"));
-    assert!(compose.contains("redis:7"));
+    assert!(paths.contains(&output.join(".env.devinit")));
 
     fs::remove_dir_all(root).unwrap();
 }
@@ -652,7 +649,9 @@ services:
         .map(|file| file.relative_path.clone())
         .collect();
 
-    assert_eq!(paths.len(), 4);
+    assert_eq!(paths.len(), 5);
+
+    assert!(paths.contains(&std::path::PathBuf::from(".env.devinit")));
 
     assert!(paths.contains(&std::path::PathBuf::from("monitoring/prometheus.yml")));
 

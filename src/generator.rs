@@ -111,6 +111,15 @@ pub fn build_generation_plan_with_builds(
     custom_manifests: &[KubernetesManifest],
     builds: &[docker_compose_generator::DiscoveredBuild],
 ) -> Result<GenerationPlan, GenerationError> {
+    build_generation_plan_for_output(spec, custom_manifests, builds, None)
+}
+
+pub(crate) fn build_generation_plan_for_output(
+    spec: &CompileSpec,
+    custom_manifests: &[KubernetesManifest],
+    builds: &[docker_compose_generator::DiscoveredBuild],
+    output_dir: Option<&Path>,
+) -> Result<GenerationPlan, GenerationError> {
     let mut plan = GenerationPlan::new();
 
     // Docker Compose: explicit services + discovered builds.
@@ -147,6 +156,26 @@ pub fn build_generation_plan_with_builds(
     // CI/CD pipeline.
     if let Some(pipeline) = &spec.cicd {
         plan.add(cicd_generator::plan_cicd(pipeline)?)?;
+    }
+
+    // Reserve the environment path after all other
+    // generators have contributed their files.
+    let env_path = Path::new(crate::file_config::env_config::DEVINIT_ENV_FILE);
+
+    if plan
+        .files()
+        .any(|file| file.relative_path.starts_with(env_path))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            ".env.devinit is reserved for environment generation",
+        )
+        .into());
+    }
+
+    // Environment generation is the final planning step.
+    if let Some(file) = crate::file_config::env_config::plan_devinit_env(spec, output_dir)? {
+        plan.add(file)?;
     }
 
     Ok(plan)

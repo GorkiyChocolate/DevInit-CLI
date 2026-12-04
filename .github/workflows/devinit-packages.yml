@@ -137,7 +137,6 @@ jobs:
           if ($recipes.Count -ne 12) {
             throw "Expected 12 service recipes, found $($recipes.Count)"
           }
-
       - name: Test and build
         run: |
           $ErrorActionPreference = 'Stop'
@@ -334,8 +333,21 @@ jobs:
             Write-Host "$($item.FullName) - $($item.Length) bytes"
           }
 
-          Get-FileHash $zip -Algorithm SHA256
-          Get-FileHash $installer -Algorithm SHA256
+          foreach ($path in @($zip, $installer)) {
+              $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+
+              $name = Split-Path $path -Leaf
+
+              $checksumPath = "$path.sha256"
+
+              [System.IO.File]::WriteAllText(
+                  (Join-Path $env:GITHUB_WORKSPACE $checksumPath),
+                  "$hash  $name`n",
+                  [System.Text.UTF8Encoding]::new($false)
+              )
+
+              Write-Host "$hash  $name"
+          }
 
       - name: Upload Windows packages
         uses: actions/upload-artifact@v4
@@ -344,6 +356,7 @@ jobs:
           path: |
             dist/*.zip
             dist/*.exe
+            dist/*.sha256
           if-no-files-found: error
 
   publish:
@@ -375,20 +388,27 @@ jobs:
           test -s dist/devinit-linux-x64.tar.gz
           test -s dist/devinit-linux-x64.tar.gz.sha256
           test -s dist/devinit-windows-x64.zip
+          test -s dist/devinit-windows-x64.zip.sha256
 
           shopt -s nullglob
           installers=(dist/DevInit-Setup-*.exe)
 
           test "${#installers[@]}" -eq 1
           test -s "${installers[0]}"
+          test -s "${installers[0]}.sha256"
 
           (
             cd dist
+
             sha256sum -c devinit-linux-x64.tar.gz.sha256
+            sha256sum -c devinit-windows-x64.zip.sha256
+
+            for installer in DevInit-Setup-*.exe; do
+              sha256sum -c "$installer.sha256"
+            done
           )
 
           echo "Release assets verified"
-
       - name: Publish release
         shell: bash
         env:
@@ -412,5 +432,7 @@ jobs:
             dist/devinit-linux-x64.tar.gz \
             dist/devinit-linux-x64.tar.gz.sha256 \
             dist/devinit-windows-x64.zip \
+            dist/devinit-windows-x64.zip.sha256 \
             dist/DevInit-Setup-*.exe \
+            dist/DevInit-Setup-*.exe.sha256 \
             "${args[@]}"

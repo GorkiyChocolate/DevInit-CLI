@@ -14,10 +14,20 @@ static NEXT_WRITE_ID: AtomicU64 = AtomicU64::new(0);
 ///
 /// The path is relative to the output directory.
 /// No filesystem write occurs during construction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GeneratedFile {
     pub relative_path: PathBuf,
     pub contents: String,
+}
+
+impl std::fmt::Debug for GeneratedFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeneratedFile")
+            .field("relative_path", &self.relative_path)
+            .field("content_size", &self.contents.len())
+            .field("contents", &"[REDACTED]")
+            .finish()
+    }
 }
 
 impl GeneratedFile {
@@ -42,6 +52,16 @@ pub struct WrittenFile {
     pub path: PathBuf,
     pub overwritten: bool,
 }
+
+/// A staged file participating in a generation transaction.
+struct StagedFile {
+    destination: PathBuf,
+    temporary: PathBuf,
+    backup: Option<PathBuf>,
+    overwritten: bool,
+    installed: bool,
+}
+
 /// A collection of generated files ready for preflight checks.
 ///
 /// Files are stored in deterministic path order.
@@ -61,6 +81,8 @@ impl GenerationPlan {
     /// generated contents are identical.
     pub fn add(&mut self, file: GeneratedFile) -> Result<(), GenerationError> {
         let path = file.relative_path.clone();
+
+        validate_relative_path(&path)?;
 
         if self.files.contains_key(&path) {
             return Err(io::Error::new(
@@ -94,6 +116,19 @@ impl GenerationPlan {
     /// This method does not create or modify files.
     pub fn preflight(&self, output_dir: &Path, force: bool) -> Result<(), GenerationError> {
         for file in self.files.values() {
+            for ancestor in file.relative_path.ancestors().skip(1) {
+                if self.files.contains_key(ancestor) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "Conflicting generated file and directory: {}",
+                            ancestor.display()
+                        ),
+                    )
+                    .into());
+                }
+            }
+
             validate_parent_directories(output_dir, &file.relative_path)?;
 
             let destination = output_dir.join(&file.relative_path);
@@ -167,39 +202,136 @@ impl GenerationPlan {
     ///
     /// Each destination is checked before writing.
     /// This is not a multi-file transaction.
+    /// Writes all planned files with rollback on failure.
     pub fn write_with_report(
         &self,
         output_dir: &Path,
         force: bool,
     ) -> Result<Vec<WrittenFile>, GenerationError> {
+        self.write_transaction(output_dir, force, |_| Ok(()))
+    }
+
+    /// Stages every file before committing filesystem changes.
+    fn write_transaction(
+        &self,
+        output_dir: &Path,
+        force: bool,
+        mut before_install: impl FnMut(usize) -> io::Result<()>,
+    ) -> Result<Vec<WrittenFile>, GenerationError> {
         self.preflight(output_dir, force)?;
 
-        let mut written = Vec::with_capacity(self.len());
+        let mut staged = Vec::with_capacity(self.len());
+        let mut created_directories = Vec::new();
 
-        for file in self.files.values() {
-            let destination = output_dir.join(&file.relative_path);
+        let result = (|| -> Result<(), GenerationError> {
+            // Phase 1: prepare files and backups.
+            for file in self.files.values() {
+                let destination = output_dir.join(&file.relative_path);
 
-            validate_parent_directories(output_dir, &file.relative_path)?;
+                validate_parent_directories(output_dir, &file.relative_path)?;
 
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent)?;
+                if let Some(parent) = destination.parent() {
+                    ensure_directory(parent, &mut created_directories)?;
+                }
+
+                let overwritten = check_destination(&destination, force)?;
+
+                let (temporary, mut handle) = create_staging_file(&destination)?;
+
+                staged.push(StagedFile {
+                    destination: destination.clone(),
+                    temporary,
+                    backup: None,
+                    overwritten,
+                    installed: false,
+                });
+
+                handle.write_all(file.contents.as_bytes())?;
+                handle.sync_all()?;
+
+                drop(handle);
+
+                if overwritten {
+                    let backup = create_backup(&destination)?;
+
+                    staged.last_mut().unwrap().backup = Some(backup);
+                }
             }
 
-            // Check whether the destination exists immediately
-            // before writing, while preserving the existing
-            // symlink and overwrite protections.
-            let overwritten = check_destination(&destination, force)?;
+            // Phase 2: install all staged files.
+            for (index, file) in staged.iter_mut().enumerate() {
+                before_install(index)?;
 
-            write_generated_file(&destination, &file.contents, force)?;
+                let relative_path = file
+                    .destination
+                    .strip_prefix(output_dir)
+                    .map_err(|_| io::Error::other("Invalid staged destination"))?;
 
-            // Only record files after the write succeeds.
-            written.push(WrittenFile {
-                path: destination,
-                overwritten,
-            });
+                validate_parent_directories(output_dir, relative_path)?;
+
+                let exists = check_destination(&file.destination, force)?;
+
+                if exists != file.overwritten {
+                    return Err(io::Error::other(format!(
+                        "Output changed during generation: {}",
+                        file.destination.display()
+                    ))
+                    .into());
+                }
+
+                if file.overwritten {
+                    fs::rename(&file.temporary, &file.destination)?;
+                } else {
+                    // Never replace a newly appeared destination.
+                    fs::hard_link(&file.temporary, &file.destination)?;
+                }
+
+                file.installed = true;
+            }
+
+            Ok(())
+        })();
+
+        // Phase 3: rollback if any operation failed.
+        if let Err(error) = result {
+            let failures = rollback_transaction(&mut staged, &created_directories);
+
+            if failures.is_empty() {
+                return Err(error);
+            }
+
+            return Err(io::Error::other(format!(
+                "{error}; rollback incomplete: {}",
+                failures.join("; ")
+            ))
+            .into());
         }
 
-        Ok(written)
+        // Phase 4: remove temporary files and backups.
+        let mut cleanup_failures = Vec::new();
+
+        for file in &staged {
+            remove_temporary(&file.temporary, &mut cleanup_failures);
+
+            if let Some(backup) = &file.backup {
+                remove_temporary(backup, &mut cleanup_failures);
+            }
+        }
+
+        for failure in cleanup_failures {
+            eprintln!(
+                "Warning: generation completed, \
+                but cleanup failed: {failure}"
+            );
+        }
+
+        Ok(staged
+            .into_iter()
+            .map(|file| WrittenFile {
+                path: file.destination,
+                overwritten: file.overwritten,
+            })
+            .collect())
     }
 }
 
@@ -319,71 +451,185 @@ fn check_destination(destination: &Path, force: bool) -> Result<bool, Generation
     }
 }
 
-/// Installs the contents of one generated file.
-///
-/// With force=false, hard_link ensures that an existing destination
-/// cannot be silently replaced.
-///
-/// With force=true, rename replaces the destination on supported
-/// filesystems.
-fn write_generated_file(
-    destination: &Path,
-    contents: &str,
-    force: bool,
-) -> Result<(), GenerationError> {
-    let file_name = destination
-        .file_name()
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Generated destination has no file name",
-            )
-        })?
-        .to_string_lossy();
+/// Creates a unique temporary file next to its destination.
+fn create_staging_file(destination: &Path) -> io::Result<(PathBuf, fs::File)> {
+    loop {
+        let candidate = transaction_path(destination, "tmp");
 
-    let (temp_path, mut temp_file) = loop {
-        let id = NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed);
+        let mut options = OpenOptions::new();
 
-        let candidate = destination.with_file_name(format!(
-            ".{file_name}.devinit-{}-{id}.tmp",
-            std::process::id()
-        ));
+        options.write(true).create_new(true);
 
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
+        #[cfg(unix)]
         {
-            Ok(file) => break (candidate, file),
+            use std::os::unix::fs::OpenOptionsExt;
+
+            if destination.file_name().and_then(|name| name.to_str()) == Some(".env.devinit") {
+                options.mode(0o600);
+            }
+        }
+
+        match options.open(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
 
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 continue;
             }
 
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         }
-    };
-
-    let result = (|| -> io::Result<()> {
-        temp_file.write_all(contents.as_bytes())?;
-        temp_file.sync_all()?;
-
-        drop(temp_file);
-
-        if force {
-            fs::rename(&temp_path, destination)?;
-        } else {
-            fs::hard_link(&temp_path, destination)?;
-        }
-
-        Ok(())
-    })();
-
-    // Remove the temporary name on success or failure.
-    let _ = fs::remove_file(&temp_path);
-
-    result.map_err(GenerationError::from)
+    }
 }
+
+/// Generates a unique transaction filename.
+fn transaction_path(destination: &Path, extension: &str) -> PathBuf {
+    let id = NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed);
+
+    destination.with_file_name(format!(".devinit-{}-{id}.{extension}", std::process::id(),))
+}
+
+/// Preserves the original file until the transaction completes.
+fn create_backup(destination: &Path) -> io::Result<PathBuf> {
+    loop {
+        let backup = transaction_path(destination, "bak");
+
+        match fs::hard_link(destination, &backup) {
+            Ok(()) => return Ok(backup),
+
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                continue;
+            }
+
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Creates missing directories and records them for rollback.
+fn ensure_directory(path: &Path, created: &mut Vec<PathBuf>) -> io::Result<()> {
+    if path.as_os_str().is_empty() {
+        return Ok(());
+    }
+
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("Invalid output directory: {}", path.display()),
+                ));
+            }
+
+            return Ok(());
+        }
+
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+
+        Err(error) => return Err(error),
+    }
+
+    if let Some(parent) = path.parent() {
+        ensure_directory(parent, created)?;
+    }
+
+    fs::create_dir(path)?;
+
+    created.push(path.to_path_buf());
+
+    Ok(())
+}
+
+/// Removes a transaction artifact and records cleanup failures.
+fn remove_temporary(path: &Path, failures: &mut Vec<String>) {
+    match fs::remove_file(path) {
+        Ok(()) => {}
+
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+
+        Err(error) => {
+            failures.push(format!("Cannot remove {}: {error}", path.display()));
+        }
+    }
+}
+
+/// Restores overwritten files and removes newly installed files.
+fn rollback_transaction(staged: &mut [StagedFile], created_directories: &[PathBuf]) -> Vec<String> {
+    let mut failures = Vec::new();
+
+    // Undo installation in reverse order.
+    for file in staged.iter_mut().rev() {
+        if !file.installed {
+            continue;
+        }
+
+        if let Some(backup) = &file.backup {
+            match fs::rename(backup, &file.destination) {
+                Ok(()) => {
+                    file.backup = None;
+                    file.installed = false;
+                }
+
+                Err(error) => {
+                    failures.push(format!(
+                        "Cannot restore {}: {error}. \
+                         Backup preserved at {}",
+                        file.destination.display(),
+                        backup.display()
+                    ));
+                }
+            }
+        } else {
+            match fs::remove_file(&file.destination) {
+                Ok(()) => {
+                    file.installed = false;
+                }
+
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    file.installed = false;
+                }
+
+                Err(error) => {
+                    failures.push(format!(
+                        "Cannot remove generated file {}: \
+                         {error}",
+                        file.destination.display()
+                    ));
+                }
+            }
+        }
+    }
+
+    // Remove staging files and backups that are no longer needed.
+    for file in staged.iter() {
+        remove_temporary(&file.temporary, &mut failures);
+
+        // Preserve the backup when restoration failed.
+        if !file.installed
+            && let Some(backup) = &file.backup
+        {
+            remove_temporary(backup, &mut failures);
+        }
+    }
+
+    // Remove only directories created by this transaction.
+    for directory in created_directories.iter().rev() {
+        match fs::remove_dir(directory) {
+            Ok(()) => {}
+
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+
+            Err(error) => {
+                failures.push(format!(
+                    "Cannot remove directory {}: {error}",
+                    directory.display()
+                ));
+            }
+        }
+    }
+
+    failures
+}
+
 #[cfg(test)]
 #[path = "../tests/generation_plan_tests.rs"]
 mod tests;

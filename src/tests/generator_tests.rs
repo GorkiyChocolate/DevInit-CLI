@@ -158,3 +158,26 @@ services:
 
     assert!(build_generation_plan(&config, &[]).is_err());
 }
+
+#[test]
+fn rejects_recipe_file_conflicting_with_reserved_env() {
+    for path in [".env.devinit", ".env.devinit/config.yaml"] {
+        let yaml = format!(
+            r#"
+services:
+  - name: prometheus
+    image: prom/prometheus:latest
+    files:
+      path: {path}
+      content: "conflict"
+"#
+        );
+
+        let config = spec(&yaml);
+
+        let error =
+            build_generation_plan(&config, &[]).expect_err("Reserved ENV path must be rejected");
+
+        assert!(error.to_string().contains(".env.devinit is reserved"));
+    }
+}

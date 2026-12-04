@@ -7,7 +7,7 @@ versions:
     image: prom/prometheus:v3.13.3
 defaults:
   ports:
-    - "9090:9090"
+    - "127.0.0.1:9090:9090"
 
   volumes:
     - "prometheus_data:/prometheus"

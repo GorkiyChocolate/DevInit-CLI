@@ -1,4 +1,3 @@
-
 schema_version: 1
 name: ec2
 description: LocalStack AWS service emulator for local development
@@ -19,6 +18,9 @@ defaults:
   environment:
     - "LOCALSTACK_AUTH_TOKEN=${LOCALSTACK_AUTH_TOKEN:?Set LOCALSTACK_AUTH_TOKEN}"
     - "DEBUG=0"
+
+  env:
+    - "LOCALSTACK_AUTH_TOKEN=@external"
 
   volumes:
     - "localstack_data:/var/lib/localstack"

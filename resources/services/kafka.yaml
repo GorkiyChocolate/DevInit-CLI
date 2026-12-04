@@ -14,7 +14,7 @@ versions:
 
 defaults:
   ports:
-    - "9092:9092"
+    - "127.0.0.1:9092:9092"
   environment:
     - "KAFKA_NODE_ID=1"
     - "KAFKA_PROCESS_ROLES=broker,controller"
@@ -30,6 +30,8 @@ defaults:
     - "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0"
     - "KAFKA_LOG_DIRS=/var/lib/kafka/data"
     - "CLUSTER_ID=${KAFKA_CLUSTER_ID:?Set KAFKA_CLUSTER_ID}"
+  env:
+    - "KAFKA_CLUSTER_ID=@kafka_uuid"
   volumes:
     - "kafka_data:/var/lib/kafka/data"
   restart: unless-stopped

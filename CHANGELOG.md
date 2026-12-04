@@ -7,6 +7,56 @@ This project follows [Semantic Versioning](https://semver.org/) for published re
 
 ## [Unreleased]
 
+##[1.0.0]
+### Added
+- Automatic `.env.devinit` generation for service recipes requiring environment variables.
+- Cryptographically secure 256-bit password generation.
+- Kafka-compatible cluster ID generation.
+- External credential placeholders for services requiring user-provided tokens.
+- Transactional file generation with staging, backups, and rollback on recoverable write failures.
+- Git ignore checks for generated environment files.
+- Unix file permission warnings for existing environment files.
+
+### Changed
+- All 12 built-in service recipes now publish host ports on `127.0.0.1` by default.
+- Replaced the unavailable MinIO container image with Silo for S3-compatible local object storage.
+- Existing environment values are preserved during repeated compilation, including compilation with `--force`.
+- Generated environment files use private permissions on Unix systems.
+- Improved CLI command descriptions and help output.
+- Marked remote configuration retrieval through `get` as experimental.
+
+### Security
+- Prevented generated file contents from appearing in Debug output.
+- Reserved `.env.devinit` exclusively for environment generation.
+- Added rollback coverage for failed multi-file generation.
+- Updated vulnerable Rust dependencies, including rustls, rustls-webpki, and url.
+- Updated rustix, tokio, and pin-project-lite to resolve dependency audit warnings.
+
+### Removed
+- Unimplemented `login`, `license`, and `test` commands.
+- Unused `--port` option from the `add` command.
+- Unavailable legacy MinIO recipe version.
+
+### Testing
+- 209 Rust unit tests.
+- 29 CLI integration tests.
+- 28 project integration tests.
+- 15 Python JSON Schema contract tests.
+- 281 automated tests passing in total on Linux.
+- Default Docker image availability verified for all 12 service recipes.
+- Runtime smoke tests completed for 11 service recipes.
+- Linux portable package, SHA-256 verification, environment generation, and secret preservation verified.
+- Cargo Audit completed without reported vulnerabilities or warnings.
+
+### Known limitations
+- LocalStack requires a valid external authentication token. Authenticated runtime operation has not been verified.
+- Remote configuration retrieval remains experimental.
+- File rollback is not crash-safe and does not guarantee recovery after process termination or power loss.
+- Concurrent modifications of generated output files are not supported.
+- Generated infrastructure is intended primarily for local development and requires platform-specific validation before production use.
+- Windows file access permissions depend on the operating system and inherited filesystem ACLs.
+- CLI tool downloads remain Linux-only.
+
 ## [1.0.0-rc.3] - 2026-11-08
 
 ### Added
