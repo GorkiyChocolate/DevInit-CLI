@@ -1,6 +1,6 @@
 # DevInit CLI — Technical Project Documentation
 
-**Version:** 1.0.0-rc.2 (development snapshot)
+**Version:** 1.0.0
 **Language:** Rust (Edition 2024)
 **Project Type:** Declarative Infrastructure Configuration Generator
 **Status:** Release Candidate — Installation Validation Pending
@@ -892,15 +892,60 @@ Generated output destinations are checked to prevent unsafe paths and supported 
 
 Symlink checks help prevent writing to unexpected destinations.
 
+
 ### 11.4 Writing Strategy
 
-The generation system uses temporary or staged file-writing operations to reduce the risk of incomplete output.
+DevInit uses transactional file generation based on
+preflight validation, staged writes, and backups of
+existing output files.
 
-However, **multi-file generation is not guaranteed to be fully atomic**.
+The generation process consists of the following stages:
 
-A filesystem or process failure can still interrupt a generation operation after some artifacts have been written.
+1. Build and validate the complete generation plan.
+2. Verify output paths and detect conflicts.
+3. Stage generated files before modifying destinations.
+4. Create backups of existing files when overwriting.
+5. Install the staged files.
+6. Attempt rollback if a write operation fails.
+7. Remove temporary files and backups after success.
 
-Full transaction-like rollback and recovery remain areas for future improvement.
+Rollback attempts to restore overwritten files,
+remove newly generated files, and clean up directories
+created during the failed operation.
+
+Multi-file generation is not fully crash-atomic.
+Recovery after unexpected process termination,
+power loss, or concurrent filesystem modifications
+is not guaranteed.
+
+
+### 11.4.1 Environment and Credential Protection
+
+DevInit automatically generates `.env.devinit` when
+required by selected service recipes.
+
+Security mechanisms include:
+
+- Cryptographically secure password generation.
+- Automatic Kafka cluster ID generation.
+- Preservation of existing environment values.
+- Private permissions for newly generated Unix
+  environment files.
+- Warnings about insecure existing file permissions.
+- Git ignore verification.
+- Redaction of generated file contents in Debug output.
+- Protection of the reserved `.env.devinit` path.
+- Localhost port bindings for all built-in recipes.
+
+External authentication tokens must be provided
+by the user.
+
+Existing `.env` files are not modified. Validation
+and dry-run operations do not write environment files.
+
+Generated credentials must not be committed to
+version control.
+
 
 ### 11.5 Security Boundaries
 
@@ -989,11 +1034,28 @@ Supports retrieving configuration collections.
 
 Contains authentication-related API functionality.
 
+
 ### 13.2 Implementation Status
 
-The command interfaces for remote recipe retrieval and authentication are not equivalent to a completed account-management system.
+DevInit v1.0.0 supports local configuration generation
+without requiring authentication or a running backend.
 
-In particular, the `devinit login` workflow requires further development before it can be treated as a secure, production-ready authentication mechanism.
+The `add` command supports local recipe caching and
+backend-dependent recipe retrieval.
+
+The `get` command supports experimental retrieval
+and caching of shared configurations.
+
+Authentication-related API components remain in
+the codebase for future integration.
+
+The unfinished `login`, `license`, and `test`
+commands are not exposed through the public CLI
+in version 1.0.0.
+
+Production-ready authentication and remote
+configuration distribution remain future objectives.
+
 
 ### 13.3 Planned Authentication Capabilities
 
@@ -1019,15 +1081,16 @@ Local configuration generation should remain available without authentication.
 DevInit combines Rust unit and integration tests with
 Python-based JSON Schema contract tests.
 
-The `1.0.0-rc.2` development snapshot passed:
+The DevInit `1.0.0` development build passed
+the following automated tests on Linux:
 
 | Test Category | Passing Tests |
 |---|---:|
-| Rust unit tests | 201 |
-| Rust CLI integration tests | 10 |
+| Rust unit tests | 209 |
+| Rust CLI integration tests | 29 |
 | Rust project integration tests | 28 |
 | Python JSON Schema contract tests | 15 |
-| **Total** | **254** |
+| **Total** | **281** |
 
 The Python tests compare JSON Schema validation results
 with the actual behavior of `devinit check --json`.
@@ -1043,6 +1106,34 @@ Additional verification includes:
 Windows installation and PATH integration tests remain
 pending. Test counts refer to this development snapshot
 and may change in later revisions.
+
+
+### 14.1.1 Release Verification
+
+| Verification | Result |
+|---|---:|
+| Built-in service recipes | 12 |
+| Default Docker image availability | 12/12 |
+| Container runtime smoke tests | 11/12 |
+| Localhost port binding tests | 12/12 |
+| Known Rust dependency vulnerabilities detected | 0 |
+| Cargo Audit warnings | 0 |
+| Rust formatting | Passed |
+| Clippy | Passed |
+| Linux release compilation | Passed |
+| Linux portable package verification (RC.3) | Passed |
+
+The Linux portable package was verified outside
+the source repository, including automatic environment
+generation, Docker Compose configuration validation,
+file permissions, and secret preservation.
+
+LocalStack runtime verification remains incomplete
+because a valid external authentication token is required.
+
+Windows installation, uninstallation, and PATH
+integration require additional verification.
+
 
 ### 14.2 Unit Tests
 
@@ -1227,12 +1318,25 @@ The JSON Schema provides structural validation, while
 registry-specific and semantic constraints are enforced
 by the CLI.
 
+
+
 ### Filesystem Transactions
 
-Generation uses preflight checks and protects existing
-files by default. However, multi-file generation does
-not guarantee a fully atomic transaction or rollback
-of every previously written artifact.
+DevInit uses staged output generation, backups,
+and rollback for recoverable filesystem errors.
+
+Existing files are protected unless explicit
+overwriting is requested.
+
+The generation system attempts to restore the
+original filesystem state when a write operation
+fails.
+
+The rollback mechanism does not guarantee full
+recovery following process termination, power loss,
+rollback failures, or concurrent modifications
+of output files.
+
 
 ### Authentication and Remote Configuration
 
@@ -1289,21 +1393,55 @@ Current priorities include:
 - Cross-platform smoke tests.
 - Final documentation and installation examples.
 
+
 ### 18.3 Future Development
 
-Potential future work includes:
+Future development is organized around incremental
+extensions of the stable CLI.
 
-- Improved recovery from partial multi-file generation.
-- Additional built-in service recipes and presets.
-- Advanced Dockerfile and build configuration discovery.
-- Secure authentication and backend integration.
-- Configuration versioning and distribution.
+#### Version 1.1.0 — Infrastructure Discovery
+
+- Import existing Docker Compose configurations.
+- Generate DevInit configuration from supported
+  existing infrastructure definitions.
+- Improve infrastructure discovery capabilities.
+
+#### Version 1.2.0 — Recipe Management
+
+- Extend local recipe lifecycle management.
+- Support controlled removal of cached recipes.
+- Improve safe recipe updates.
+- Extend existing dry-run capabilities with
+  configuration change previews.
+
+#### Version 1.3.0 — Configuration Distribution
+
+- Export and import reusable infrastructure
+  configurations.
+- Evaluate configuration-sharing workflows.
+- Validate distribution requirements through
+  practical user feedback.
+
+#### Version 1.4.0 — Platform Integration
+
+- Secure backend authentication.
+- Remote configuration management.
+- Configuration versioning.
+- Integration with the DevInit web platform.
+
+#### Long-Term Improvements
+
+- Crash recovery for interrupted generation.
+- Additional infrastructure abstractions.
+- Expanded service and preset registries.
 - Broader platform and architecture support.
 
-These future items are not included in the
-`1.0.0-rc.2` release candidate.
+The roadmap is subject to technical validation
+and user feedback.
 
----
+These planned capabilities are not part of
+DevInit version 1.0.0.
+
 
 ## 19. Development and Contribution Guidelines
 
@@ -1344,17 +1482,44 @@ The CLI is designed to function independently for supported local configuration 
 
 ---
 
+
 ## 21. Conclusion
 
-DevInit provides a modular foundation for declarative infrastructure configuration management.
+DevInit provides a modular foundation for declarative
+infrastructure configuration management.
 
-Its central architecture separates configuration loading, service resolution, validation, intermediate representation, generation planning, and filesystem writing.
+Its architecture separates configuration loading,
+service resolution, validation, intermediate
+representation, generation planning, and
+filesystem writing.
 
-DevInit 1.0.0-rc.2 consolidates declarative infrastructure
-generation, configuration validation, reusable service
-recipes, Dockerfile discovery, and safe artifact management
-into a CLI-first workflow.
+DevInit 1.0.0 consolidates:
 
-Future development will focus on improving configuration safety, expanding supported infrastructure abstractions, integrating Dockerfile discovery, and providing secure remote configuration management.
+- Declarative infrastructure generation.
+- Configuration validation.
+- Offline-first service recipes.
+- Reusable infrastructure presets.
+- Dockerfile discovery.
+- Automatic environment configuration.
+- Cryptographically secure credential generation.
+- Transactional generation with rollback.
+- Safe network defaults.
+- Machine-readable CLI output.
+- Cross-platform release packaging.
 
-**DevInit CLI — Define once. Validate safely. Generate with confidence.**
+The implementation has been verified through
+266 Rust tests and 15 Python JSON Schema contract
+tests on Linux.
+
+Future development will focus on infrastructure
+discovery, recipe lifecycle management, configuration
+distribution, versioning, and secure integration
+with the DevInit web platform.
+
+The CLI will continue to follow its core philosophy:
+
+**Minimum configuration, maximum automation.**
+
+**DevInit CLI — Define once. Validate safely.
+Generate with confidence.**
+

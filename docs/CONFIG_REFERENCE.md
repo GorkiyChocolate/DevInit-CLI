@@ -1,6 +1,6 @@
 # DevInit CLI — Configuration Reference
 
-**Version:** `1.0.0-rc.2` development snapshot.
+**Version:** `1.0.0`.
 
 **Input:** `compile.yaml` or an alternative file selected
 with `-f` / `--file`.
@@ -65,7 +65,7 @@ The `version` field is interpreted by the registry resolver; the resolved servic
 
 Do not combine `image` with `version` for the same service. Other supported fields may be used as registry overrides if accepted by the resolver and validators.
 
-Packaged service names are `postgresql`, `mysql`, `mariadb`, `mongodb`, `redis`, `rabbitmq`, `kafka`, `elasticsearch`, `prometheus`, `grafana`, `s3` (MinIO), and `ec2` (LocalStack). `devinit list` displays defaults for the installed version.
+Packaged service names are `postgresql`, `mysql`, `mariadb`, `mongodb`, `redis`, `rabbitmq`, `kafka`, `elasticsearch`, `prometheus`, `grafana`, `s3` (Silo), and `ec2` (LocalStack). `devinit list` displays defaults for the installed version.
 
 ### 2.2 Explicit custom services
 
@@ -382,7 +382,45 @@ The backend URL is selected in priority order: `DEVINIT_API_URL`, global `defaul
 | `cicd.provider: gitlab` | `.gitlab-ci.yml` |
 | Recipe `files` | Declared relative file paths |
 
-`devinit check` validates and computes a plan but writes no generated output. `devinit compile --dry-run` previews CREATE/CONFLICT, and `--dry-run --force` previews OVERWRITE without writing. `devinit compile` refuses to overwrite existing files; `--force` is explicit and is still subject to path/symlink safety restrictions. Output generation is not promised to be transactional across multiple files.
+`devinit check` validates and computes a plan but writes no generated output. `devinit compile --dry-run` previews CREATE/CONFLICT, and `--dry-run --force` previews OVERWRITE without writing. `devinit compile` refuses to overwrite existing files; `--force` is explicit and is still subject to path/symlink safety restrictions. Output generation uses staging and rollback for
+recoverable filesystem errors. Recovery after
+process termination, power loss, or concurrent
+filesystem changes is not guaranteed.
+
+
+## Automatic environment configuration
+
+DevInit automatically generates `.env.devinit`
+when selected service recipes require environment
+variables.
+
+- Missing generated passwords use cryptographically
+  secure random values.
+- Existing environment values are preserved.
+- Kafka cluster IDs are generated automatically.
+- External authentication tokens must be supplied
+  by the user.
+- Existing `.env` files are not modified.
+- Dry-run and validation operations write no files.
+- New environment files use private Unix permissions.
+
+When `.env.devinit` exists, start Docker Compose with:
+
+```bash
+docker compose --env-file .env.devinit up -d
+```
+
+The generated environment file must not be committed
+to version control.
+
+## Default network bindings
+
+All 12 packaged service recipes bind published host
+ports to `127.0.0.1` by default.
+
+Explicit port overrides remain supported through
+`compile.yaml`.
+
 
 ## 7. Registry and downloads
 

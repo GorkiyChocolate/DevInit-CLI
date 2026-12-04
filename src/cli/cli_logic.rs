@@ -151,7 +151,7 @@ fn build_plan(input_path: &Path, output_dir: &Path) -> Result<GenerationPlan, De
 
     // Render generated files without writing them.
 
-    generator::build_generation_plan_with_builds(ir.spec(), &manifests, &builds)
+    generator::build_generation_plan_for_output(ir.spec(), &manifests, &builds, Some(output_dir))
         .map_err(DevinitError::from)
 }
 
@@ -259,8 +259,46 @@ pub fn compile_at_with_report(
 
     plan.preflight(output_dir, force)?;
 
-    plan.write_with_report(output_dir, force)
-        .map_err(DevinitError::from)
+    let written = plan.write_with_report(output_dir, force)?;
+
+    let env_path = output_dir.join(crate::file_config::env_config::DEVINIT_ENV_FILE);
+
+    if env_path.is_file() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            if let Ok(metadata) = std::fs::metadata(&env_path) {
+                let mode = metadata.permissions().mode() & 0o777;
+
+                if mode & 0o077 != 0 {
+                    eprintln!(
+                        "Warning: .env.devinit has insecure \
+                        permissions ({mode:03o}). \
+                        Run: chmod 600 .env.devinit"
+                    );
+                }
+            }
+        }
+        if !crate::file_config::env_config::is_devinit_env_ignored(output_dir) {
+            eprintln!(
+                "Warning: .env.devinit contains sensitive values. \
+                Ensure it is ignored by Git and is not already tracked."
+            );
+        }
+
+        if written
+            .iter()
+            .any(|file| file.path == output_dir.join("docker-compose.yaml"))
+        {
+            eprintln!(
+                "Start Docker Compose with: \
+                docker compose --env-file .env.devinit up -d"
+            );
+        }
+    }
+
+    Ok(written)
 }
 
 /// Prints validation errors in a readable command-line format.
@@ -529,15 +567,6 @@ pub fn cli_logic() -> Result<(), DevinitError> {
             }
         }
 
-        Some(("login", _)) => {
-            return Err(DevinitError::ConfigurationError(
-                "Authentication is not available yet. \
-                The login command will be enabled after \
-                DevInit web service integration."
-                    .to_string(),
-            ));
-        }
-
         Some(("compile", sub_matches)) => {
             let input = sub_matches
                 .get_one::<PathBuf>("file")
@@ -756,18 +785,6 @@ pub fn cli_logic() -> Result<(), DevinitError> {
                 println!("Planned files: {count}");
                 println!("Files written: 0");
             }
-        }
-
-        Some(("test", _)) => {
-            return Err(DevinitError::ConfigurationError(
-                "The test command is not implemented yet.".to_string(),
-            ));
-        }
-
-        Some(("license", _)) => {
-            return Err(DevinitError::ConfigurationError(
-                "The license command is reserved for a future release.".to_string(),
-            ));
         }
 
         None => {

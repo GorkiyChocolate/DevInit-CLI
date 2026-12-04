@@ -238,3 +238,178 @@ fn writer_rejects_symlink_parent() {
 
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn transaction_removes_new_files_on_failure() {
+    use super::*;
+
+    let root = std::env::temp_dir().join(format!(
+        "devinit-rollback-new-{}-{}",
+        std::process::id(),
+        NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    fs::create_dir(&root).unwrap();
+
+    let mut plan = GenerationPlan::new();
+
+    plan.add(GeneratedFile::new("a.yaml", "first").unwrap())
+        .unwrap();
+
+    plan.add(GeneratedFile::new("b.yaml", "second").unwrap())
+        .unwrap();
+
+    let result = plan.write_transaction(&root, false, |index| {
+        if index == 1 {
+            return Err(io::Error::other("Simulated installation failure"));
+        }
+
+        Ok(())
+    });
+
+    assert!(result.is_err());
+
+    assert!(!root.join("a.yaml").exists());
+    assert!(!root.join("b.yaml").exists());
+
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn transaction_restores_overwritten_files_on_failure() {
+    use super::*;
+
+    let root = std::env::temp_dir().join(format!(
+        "devinit-rollback-force-{}-{}",
+        std::process::id(),
+        NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    fs::create_dir(&root).unwrap();
+
+    fs::write(root.join("a.yaml"), "original content").unwrap();
+
+    let mut plan = GenerationPlan::new();
+
+    plan.add(GeneratedFile::new("a.yaml", "updated content").unwrap())
+        .unwrap();
+
+    plan.add(GeneratedFile::new("b.yaml", "new content").unwrap())
+        .unwrap();
+
+    plan.add(GeneratedFile::new("c.yaml", "another file").unwrap())
+        .unwrap();
+
+    let result = plan.write_transaction(&root, true, |index| {
+        if index == 2 {
+            return Err(io::Error::other("Simulated installation failure"));
+        }
+
+        Ok(())
+    });
+
+    assert!(result.is_err());
+
+    assert_eq!(
+        fs::read_to_string(root.join("a.yaml")).unwrap(),
+        "original content"
+    );
+
+    assert!(!root.join("b.yaml").exists());
+    assert!(!root.join("c.yaml").exists());
+
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn transaction_removes_created_directories_on_failure() {
+    use super::*;
+
+    let root = std::env::temp_dir().join(format!(
+        "devinit-rollback-dirs-{}-{}",
+        std::process::id(),
+        NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    fs::create_dir(&root).unwrap();
+
+    let mut plan = GenerationPlan::new();
+
+    plan.add(GeneratedFile::new("a/config/settings.yaml", "settings").unwrap())
+        .unwrap();
+
+    plan.add(GeneratedFile::new("b.yaml", "other").unwrap())
+        .unwrap();
+
+    let result = plan.write_transaction(&root, false, |index| {
+        if index == 1 {
+            return Err(io::Error::other("Simulated installation failure"));
+        }
+
+        Ok(())
+    });
+
+    assert!(result.is_err());
+
+    assert!(!root.join("a").exists());
+    assert!(!root.join("b.yaml").exists());
+
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn transaction_rejects_conflicting_output_paths() {
+    use super::*;
+
+    let root = std::env::temp_dir().join(format!(
+        "devinit-conflicting-paths-{}-{}",
+        std::process::id(),
+        NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    fs::create_dir(&root).unwrap();
+
+    let mut plan = GenerationPlan::new();
+
+    plan.add(GeneratedFile::new("config", "file").unwrap())
+        .unwrap();
+
+    plan.add(GeneratedFile::new("config/settings.yaml", "settings").unwrap())
+        .unwrap();
+
+    assert!(plan.preflight(&root, false).is_err());
+    assert!(plan.write(&root, false).is_err());
+
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn generation_debug_does_not_expose_secrets() {
+    use super::*;
+
+    let secret = "devinit-test-secret-value";
+
+    let file = GeneratedFile::new(".env.devinit", format!("POSTGRES_PASSWORD={secret}\n")).unwrap();
+
+    let debug = format!("{file:?}");
+
+    assert!(!debug.contains(secret));
+    assert!(debug.contains("[REDACTED]"));
+
+    let mut plan = GenerationPlan::new();
+
+    plan.add(file).unwrap();
+
+    let debug = format!("{plan:?}");
+
+    assert!(!debug.contains(secret));
+    assert!(debug.contains("[REDACTED]"));
+}

@@ -366,7 +366,7 @@ fn resolves_elasticsearch_from_yaml() {
 }
 
 #[test]
-fn resolves_s3_minio_from_yaml() {
+fn resolves_s3_silo_from_yaml() {
     let registry = load_service_registry(&definitions_dir()).unwrap();
     let definition = &registry["s3"];
 
@@ -375,7 +375,7 @@ fn resolves_s3_minio_from_yaml() {
     assert_eq!(recipe.name, "s3");
     assert_eq!(
         recipe.image,
-        "quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z"
+        "docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z"
     );
 
     let ports = recipe.ports.unwrap();
@@ -506,4 +506,31 @@ defaults:
     let definition: ServiceDefinition = serde_yaml::from_str(yaml).unwrap();
 
     assert!(definition.to_recipe(None).is_err());
+}
+
+#[test]
+fn postgresql_recipe_contains_env_metadata() {
+    let registry = load_service_registry(&definitions_dir()).unwrap();
+
+    let recipe = registry["postgresql"].to_recipe(Some("17")).unwrap();
+
+    let env = recipe.env.unwrap();
+
+    assert_eq!(
+        env,
+        vec![
+            "POSTGRES_USER=app".to_string(),
+            "POSTGRES_PASSWORD=".to_string(),
+            "POSTGRES_DB=app".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn recipe_without_env_metadata_remains_supported() {
+    let registry = load_service_registry(&definitions_dir()).unwrap();
+
+    let recipe = registry["redis"].to_recipe(None).unwrap();
+
+    assert!(recipe.env.is_none());
 }

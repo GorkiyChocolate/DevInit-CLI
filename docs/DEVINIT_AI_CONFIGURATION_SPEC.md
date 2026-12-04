@@ -1,6 +1,6 @@
 # DevInit `compile.yaml` — AI Generation Contract
 
-**Target version:** DevInit CLI `1.0.0-rc.2`
+**Target version:** DevInit CLI `1.0.0`
 **Purpose:** Generate valid declarative infrastructure configurations for DevInit.
 **JSON Schema:** [`compile.schema.json`](../schemas/compile.schema.json)
 **Authoritative validator:** `devinit check --json`
@@ -131,7 +131,7 @@ The development project has **12 installed YAML service definitions**. The keys 
 | `grafana` | `12.4.1` | `12.3.2`, `12.3.3`, `12.4.1` |
 | `prometheus` | `3.13.3` | `3.13.3` verified |
 | `elasticsearch` | `9.5.5` | `9.5.3`, `9.5.4`, `9.5.5` |
-| `s3` | `2025-09-07` | MinIO-backed recipe. Quay image pull returned 401 in testing; generated Compose succeeded, container startup not verified. |
+| `s3` | `2026-11-12` | Silo S3-compatible object storage. Linux runtime smoke test passed. |
 | `ec2` | `2026.10.4` | LocalStack-backed recipe; authorization token required; generated Compose succeeded, container startup not verified. |
 
 **Special warning:** In the 30 bad examples, `kafka` `version: "3.8"` recurs; that key is **not** in the migrated Kafka definition described above. Do not generate it just because it is a real Kafka release family. Always use *registry keys*, not upstream product-version intuition.
@@ -155,6 +155,7 @@ For infrastructure execution (only if Docker is installed/running):
 ```text
 docker compose config -q
 docker compose up -d
+docker compose --env-file .env.devinit up -d
 docker compose ps
 ```
 
@@ -163,7 +164,14 @@ docker compose ps
 - `compile` writes planned outputs, and protects existing files unless force is explicitly supplied.
 - Standard service recipes may generate additional files (Prometheus generated `prometheus/prometheus.yml` and `prometheus/alerts.yml` in addition to Compose).
 - Do not assume Compose output means the Docker Engine is running. On Windows, Docker Desktop Linux Engine must be available for `docker compose up`.
-- Docker Compose may demand environment variables such as `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, and `LOCALSTACK_AUTH_TOKEN`. This is a **runtime configuration requirement**, not permission to invent credentials.
+- DevInit automatically generates required environment
+  values for supported built-in recipes.
+- Use `.env.devinit` when starting Docker Compose
+  if this file was generated.
+- External credentials such as `LOCALSTACK_AUTH_TOKEN`
+  must be provided by the user.
+- Never fabricate external credentials or expose
+  generated secrets.
 - Authenticated registry downloads and a successful YAML compilation are separate concerns.
 
 ## 5. Known-valid examples (positive tests)

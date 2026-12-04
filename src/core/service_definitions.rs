@@ -34,6 +34,7 @@ pub struct ServiceVersion {
 pub struct ServiceDefaults {
     pub ports: Option<Vec<String>>,
     pub environment: Option<Vec<String>>,
+    pub env: Option<Vec<String>>,
     pub volumes: Option<Vec<String>>,
     pub networks: Option<Vec<String>>,
     pub depends_on: Option<Vec<String>>,
@@ -234,7 +235,7 @@ impl ServiceDefinition {
             restart: self.defaults.restart.clone(),
             command: self.defaults.command.clone(),
             files: if files.is_empty() { None } else { Some(files) },
-            env: None,
+            env: self.defaults.env.clone(),
             notes: None,
         })
     }

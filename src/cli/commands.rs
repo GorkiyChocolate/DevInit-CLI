@@ -4,90 +4,18 @@ use clap::{Arg, ArgAction, Command};
 pub fn build_cli() -> Command {
     Command::new("devinit")
         .version(env!("CARGO_PKG_VERSION"))
-        .author("Gorkiy")
-        .about("Devinit CLI tool")
+        .author("GorkiyChocolate")
+        .about("Declarative infrastructure configuration tool")
         .arg_required_else_help(true)
-        .subcommand(build_add_cli())
-        .subcommand(build_list_cli())
-        .subcommand(build_get_cli())
-        .subcommand(build_license_cli())
-        .subcommand(build_login_cli())
         .subcommand(build_compile_cli())
         .subcommand(build_check_cli())
-        .subcommand(build_test_cli())
+        .subcommand(build_list_cli())
+        .subcommand(build_add_cli())
+        .subcommand(build_get_cli())
         .subcommand(build_download_cli())
 }
 
-/// Builds the service-add command.
-fn build_add_cli() -> Command {
-    Command::new("add")
-        .about("Adding dependency")
-        .arg(
-            Arg::new("service")
-                .help("Importing service command")
-                .required(true)
-                .value_parser(clap::value_parser!(String))
-                .index(1),
-        )
-        .arg(
-            Arg::new("port")
-                .short('p')
-                .long("port")
-                .help("Default Port"),
-        )
-        .arg(
-            Arg::new("version")
-                .short('v')
-                .long("version")
-                .help("Specific version of service"),
-        )
-}
-
-/// Builds the service-list command.
-fn build_list_cli() -> Command {
-    Command::new("list")
-        .about("List available built-in DevInit services")
-        .arg(
-            Arg::new("json")
-                .long("json")
-                .help("Output results as JSON")
-                .action(ArgAction::SetTrue),
-        )
-}
-
-/// Builds the configuration-get command.
-fn build_get_cli() -> Command {
-    Command::new("get")
-        .about("Importing services repo like space")
-        .arg(
-            Arg::new("service_url")
-                .help("Get service from repo")
-                .required(true)
-                .index(1),
-        )
-}
-
-/// Builds the license command.
-fn build_license_cli() -> Command {
-    Command::new("license").about("Lincensing project").arg(
-        Arg::new("license_type")
-            .help("license type")
-            .required(true)
-            .index(1),
-    )
-}
-
-/// Builds the login command.
-fn build_login_cli() -> Command {
-    Command::new("login").about("Autentication").arg(
-        Arg::new("login_url")
-            .help("login via url")
-            .required(true)
-            .index(1),
-    )
-}
-
-/// Builds the compile command.
+/// Builds the infrastructure generation command.
 fn build_compile_cli() -> Command {
     Command::new("compile")
         .about("Validate and generate infrastructure configurations")
@@ -103,7 +31,7 @@ fn build_compile_cli() -> Command {
         .arg(
             Arg::new("force")
                 .long("force")
-                .help("Overwrite existing generated files")
+                .help("Allow overwriting existing output files")
                 .action(ArgAction::SetTrue),
         )
         .arg(
@@ -120,6 +48,7 @@ fn build_compile_cli() -> Command {
         )
 }
 
+/// Builds the configuration validation command.
 fn build_check_cli() -> Command {
     Command::new("check")
         .about("Validate infrastructure configuration without generating files")
@@ -140,19 +69,60 @@ fn build_check_cli() -> Command {
         )
 }
 
-/// Builds the test command.
-fn build_test_cli() -> Command {
-    Command::new("test")
-        .about("testing")
-        .arg(Arg::new("tester").help("test command"))
+/// Builds the service registry listing command.
+fn build_list_cli() -> Command {
+    Command::new("list")
+        .about("List available built-in service recipes")
+        .arg(
+            Arg::new("json")
+                .long("json")
+                .help("Output results as JSON")
+                .action(ArgAction::SetTrue),
+        )
 }
 
+/// Builds the service caching command.
+fn build_add_cli() -> Command {
+    Command::new("add")
+        .about("Cache a service recipe locally")
+        .arg(
+            Arg::new("service")
+                .help("Service recipe name")
+                .value_name("SERVICE")
+                .required(true)
+                .value_parser(clap::value_parser!(String))
+                .index(1),
+        )
+        .arg(
+            Arg::new("version")
+                .short('v')
+                .long("version")
+                .help("Specific service recipe version")
+                .value_name("VERSION"),
+        )
+}
+
+/// Builds the remote configuration retrieval command.
+fn build_get_cli() -> Command {
+    Command::new("get")
+        .about("Retrieve and cache shared configurations (experimental)")
+        .arg(
+            Arg::new("service_url")
+                .help("Configuration name")
+                .value_name("CONFIG")
+                .required(true)
+                .index(1),
+        )
+}
+
+/// Builds the infrastructure dependency download command.
 fn build_download_cli() -> Command {
     Command::new("download")
         .about("Download a Docker image or CLI tool from a verified official source")
         .arg(
             Arg::new("service")
                 .help("Service or CLI tool to download")
+                .value_name("NAME")
                 .required(true)
                 .index(1)
                 .value_parser(clap::value_parser!(String)),

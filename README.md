@@ -6,12 +6,9 @@ DevInit is a Rust command-line tool for declarative infrastructure configuration
 
 DevInit follows a simple philosophy: **minimum configuration, maximum automation**. It favors sensible defaults, optional advanced settings, offline-first service recipes, safe file handling, and actionable errors.
 
-
-> **Latest published release:** `1.0.0-rc.2`.
-> **Development version:** upcoming `1.0.0-rc.3`.
+> **Version:** `1.0.0`
 > **Platforms:** Linux x86-64 (GNU/glibc), Windows x86-64
 > **License:** Apache-2.0 — see [LICENSE](LICENSE)
-
 
 ## What DevInit does
 
@@ -21,6 +18,17 @@ DevInit follows a simple philosophy: **minimum configuration, maximum automation
 - **Reusable presets:** Define global service, Kubernetes, and CI/CD presets and apply controlled project-level overrides.
 - **Safe generation:** Validate with `check`, preview with `compile --dry-run`, and avoid overwriting files unless `--force` is explicitly supplied.
 - **Resource downloads:** Download approved Docker images and, on supported Linux platforms, verified `kubectl` and Helm binaries.
+- **Automatic environment configuration:** Generate
+  `.env.devinit` with secure credentials when required
+  by service recipes.
+
+- **Transactional generation:** Stage output files
+  before installation and roll back recoverable
+  filesystem failures.
+
+- **Secure defaults:** Bind built-in service ports
+  to localhost and preserve existing credentials
+  during recompilation.
 
 DevInit **generates configuration files**. `compile` does not build images, start containers, deploy workloads, install dependencies, or provision cloud resources. Its validation is not a replacement for Docker Compose, Kubernetes API, or CI provider validation.
 
@@ -45,11 +53,40 @@ Run these commands from that directory:
 devinit check
 devinit compile --dry-run
 devinit compile
+docker compose --env-file .env.devinit up -d
 ```
 
 The example generates `docker-compose.yaml`. The first compile creates the file; subsequent compiles refuse to overwrite it by default. Use `devinit compile --dry-run --force` to preview a replacement and `devinit compile --force` only when you intend to overwrite existing generated files.
 
-> The packaged PostgreSQL recipe requires a `POSTGRES_PASSWORD` environment value when Docker Compose resolves the generated file. Set credentials securely; do not commit production secrets.
+
+DevInit generates `docker-compose.yaml` and, when
+required by selected service recipes, `.env.devinit`.
+
+Passwords are generated automatically using secure
+random values. Existing environment values are
+preserved during subsequent compilation, including
+compilation with `--force`.
+
+Add the generated environment file to `.gitignore`:
+
+```gitignore
+.env.devinit
+.devinit-*.tmp
+.devinit-*.bak
+```
+
+Never commit generated credentials.
+
+If no environment variables are required, DevInit
+does not create `.env.devinit`. In that case, start
+Docker Compose normally:
+
+```bash
+docker compose up -d
+```
+
+External credentials, such as `LOCALSTACK_AUTH_TOKEN`,
+must be supplied by the user.
 
 ### Discover existing Dockerfiles
 
@@ -152,7 +189,7 @@ Until a stable release is published, use an explicitly
 selected version:
 
 ```bash
-DEVINIT_VERSION=v1.0.0-rc.2 bash install.sh
+DEVINIT_VERSION=v1.0.0 bash install.sh
 ```
 
 The installer prefers `~/.local/bin` when it is already
@@ -227,8 +264,14 @@ service registry or a running DevInit backend.
 | `elasticsearch` | Elasticsearch search and analytics |
 | `prometheus` | Prometheus monitoring |
 | `grafana` | Grafana visualization |
-| `s3` | Local S3-compatible storage (MinIO-based recipe) |
+| `s3` | Local S3-compatible storage (Silo) |
 | `ec2` | Local AWS emulation (LocalStack-based recipe) |
+
+All built-in service recipes publish host ports
+on `127.0.0.1` by default.
+
+Users may explicitly override port bindings in
+`compile.yaml` when external network access is required.
 
 Available versions depend on the bundled registry. For example, PostgreSQL 16 is currently the default while `version: "17"` is also supported.
 
@@ -254,20 +297,16 @@ Approved Docker image download names are `redis`, `postgresql`, `kafka`, `promet
 
 ## Commands
 
-| Command | Status and purpose |
+| Command | Purpose |
 | --- | --- |
-| `devinit check` | Validate the project and generation plan without creating output files. |
-| `devinit compile` | Generate declared infrastructure files; protect existing outputs. |
-| `devinit compile --dry-run` | Preview file actions without writing. |
-| `devinit compile --force` | Allow explicit overwriting (filesystem safeguards still apply). |
-| `devinit list` | Show packaged service recipes. |
-| `devinit add <service>` | Add a recipe to the local cache. |
+| `devinit check` | Validate configuration without writing files. |
+| `devinit compile` | Generate declared infrastructure files. |
+| `devinit compile --dry-run` | Preview planned file operations. |
+| `devinit compile --force` | Explicitly allow overwriting output files. |
+| `devinit list` | List built-in service recipes. |
+| `devinit add <service>` | Cache a service recipe locally. |
+| `devinit get <config>` | Retrieve and cache shared configurations (experimental). |
 | `devinit download <name>` | Download an approved Docker image or supported CLI tool. |
-| `devinit get <source>` | Experimental retrieval; behavior depends on local cache and backend availability. |
-| `devinit login <url>` | Reserved; authentication is not implemented. Returns an error. |
-| `devinit license <type>` | Reserved; not implemented. Returns an error. |
-| `devinit test` | Reserved; not implemented. Returns an error. |
-
 
 ### Custom configuration files
 
@@ -342,13 +381,19 @@ The default backend URL is resolved in this order: `DEVINIT_API_URL`, global `de
 | GitHub CI/CD | `.github/workflows/devinit.yml` |
 | GitLab CI/CD | `.gitlab-ci.yml` |
 | Service recipe `files` | Additional declared paths |
+| Service environment metadata | `.env.devinit` (when required) |
 
 ## Safety and limitations
 
 - No automatic overwrite without `--force`; `--dry-run` writes no generated files, including with `--force`.
 - Validates dependencies, supported port rules, CI job graphs, selected Kubernetes structures, and generated file paths.
 - Raw Kubernetes documents and CI pipelines must still be validated against their target environments.
-- Generation of multiple files is **not fully transactional**; an unexpected I/O error can leave some outputs written.
+- DevInit stages planned output files before installing
+them and attempts to restore the original filesystem
+state if a recoverable write operation fails.
+This mechanism does not guarantee recovery after
+unexpected process termination, power loss, or
+concurrent filesystem modifications.
 - Local cache, packaged recipe versions, remote integration, and supported platforms have defined limits.
 - DevInit does not generate application code or automatically perform deployments.
 
@@ -375,10 +420,13 @@ cargo build --release --locked
 python tests/schema_validation.py
 ```
 
-The `1.0.0-rc.2` development snapshot passed
-239 Rust tests and 15 Python JSON Schema contract tests
-(254 checks in total), along with Clippy and rustfmt
-verification. Test counts may change as development continues.
+The v1.0.0 development build passed 266 Rust tests
+and 15 Python JSON Schema contract tests on Linux
+(281 automated tests in total).
+
+Formatting, Clippy, dependency security audit,
+release compilation, and Linux portable package
+verification completed successfully.
 
 For bugs and proposals, see [GitHub Issues](https://github.com/GorkiyChocolate/DevInit-CLI/issues). The DevInit CLI is part of an Astana IT University diploma project focused on declarative infrastructure configuration management, versioning, distribution, and CLI-oriented workflows.
 

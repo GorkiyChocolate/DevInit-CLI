@@ -1,6 +1,6 @@
 # DevInit CLI — Instructions for AI Configuration Generators
 
-**Target version:** DevInit `1.0.0-rc.2`.
+**Target version:** DevInit `1.0.0`.
 
 **Schema:** [compile.schema.json](../schemas/compile.schema.json).
 
@@ -69,7 +69,9 @@ services:
     version: "7"
 ```
 
-For PostgreSQL, downstream Docker Compose requires a `POSTGRES_PASSWORD` value; never embed actual credentials in YAML.
+For PostgreSQL, DevInit automatically generates
+required environment values in `.env.devinit`.
+Never embed real credentials in `compile.yaml`.
 
 ### Custom service and published port
 
@@ -181,6 +183,22 @@ devinit check
 devinit compile --dry-run
 devinit compile
 ```
+Do not use `--force` by default; it explicitly
+permits overwriting generated files.
+
+For complex Kubernetes or CI/CD outputs, recommend
+external validation with the appropriate platform
+tools.
+
+The public commands are `compile`, `check`, `list`,
+`add`, `get`, and `download`.
+
+The `get` command is experimental and may depend
+on backend availability.
+
+Do not invent unsupported commands, authentication
+workflows, automatic deployments, or lockfile
+operations.
 
 Do not use `--force` by default; it explicitly permits overwriting generated files. For complex Kubernetes or CI/CD outputs, recommend external validation with the appropriate platform tools. `devinit login`, `devinit license`, and `devinit test` are not implemented in the audited baseline; `get` can depend on backend availability. Do not invent `devinit copy`, auto-deployment, or lockfile commands.
 

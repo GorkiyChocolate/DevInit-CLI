@@ -13,10 +13,13 @@ versions:
 
 defaults:
   ports:
-    - "3306:3306"
+    - "127.0.0.1:3306:3306"
   environment:
     - "MARIADB_ROOT_PASSWORD=${MARIADB_ROOT_PASSWORD:?Set MARIADB_ROOT_PASSWORD}"
     - "MARIADB_DATABASE=${MARIADB_DATABASE:-app}"
+  env:
+    - "MARIADB_ROOT_PASSWORD="
+    - "MARIADB_DATABASE=app"
   volumes:
     - "mariadb_data:/var/lib/mysql"
   restart: unless-stopped
