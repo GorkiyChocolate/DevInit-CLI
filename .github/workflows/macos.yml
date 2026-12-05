@@ -1,0 +1,173 @@
+name: macOS compatibility
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - development
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+
+          - runner: macos-15-intel
+            arch: x64
+            target: x86_64-apple-darwin
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable \
+            --profile minimal \
+            --component rustfmt \
+            --component clippy
+
+          rustup target add \
+            ${{ matrix.target }} \
+            --toolchain stable
+
+      - name: Verify architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          uname -a
+          rustc +stable --version
+          cargo +stable --version
+
+          if [[ "${{ matrix.arch }}" == "arm64" ]]; then
+            test "$(uname -m)" = "arm64"
+          else
+            test "$(uname -m)" = "x86_64"
+          fi
+
+      - name: Check formatting
+        run: cargo +stable fmt --all -- --check
+
+      - name: Check compilation
+        run: cargo +stable check --locked --all-targets
+
+      - name: Run tests
+        run: cargo +stable test --locked --all-targets
+
+      - name: Run Clippy
+        run: |
+          cargo +stable clippy \
+            --locked \
+            --all-targets \
+            -- -D warnings
+
+      - name: Build release
+        run: |
+          cargo +stable build \
+            --release \
+            --locked \
+            --target ${{ matrix.target }} \
+            --bin devinit
+
+      - name: Prepare portable package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist/staging/resources/services
+
+          cp target/${{ matrix.target }}/release/devinit \
+            dist/staging/devinit
+
+          cp resources/services/*.yaml \
+            dist/staging/resources/services/
+
+          chmod 755 dist/staging/devinit
+
+          file dist/staging/devinit
+
+          dist/staging/devinit --version
+
+          test "$(find dist/staging/resources/services \
+            -name '*.yaml' | wc -l | tr -d ' ')" -eq 12
+
+          tar -C dist/staging \
+            -czf dist/devinit-macos-${{ matrix.arch }}.tar.gz \
+            devinit resources
+
+          cd dist
+
+          shasum -a 256 \
+            devinit-macos-${{ matrix.arch }}.tar.gz \
+            > devinit-macos-${{ matrix.arch }}.tar.gz.sha256
+
+          shasum -a 256 -c \
+            devinit-macos-${{ matrix.arch }}.tar.gz.sha256
+
+      - name: Test portable package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ROOT="$(mktemp -d)"
+
+          mkdir -p "$ROOT/portable"
+          mkdir -p "$ROOT/project"
+
+          tar -xzf \
+            dist/devinit-macos-${{ matrix.arch }}.tar.gz \
+            -C "$ROOT/portable"
+
+          BIN="$ROOT/portable/devinit"
+
+          "$BIN" --version
+          "$BIN" list
+
+          cd "$ROOT/project"
+
+          cat > compile.yaml <<'YAML'
+          services:
+            - postgresql
+            - redis
+          YAML
+
+          "$BIN" check
+          "$BIN" compile --dry-run
+
+          test ! -e docker-compose.yaml
+          test ! -e .env.devinit
+
+          "$BIN" compile
+
+          test -s docker-compose.yaml
+          test -s .env.devinit
+
+          test "$(stat -f '%Lp' .env.devinit)" = "600"
+
+          shasum -a 256 .env.devinit > env.sha256
+
+          "$BIN" compile --force
+
+          shasum -a 256 -c env.sha256
+
+          echo "MACOS PORTABLE PACKAGE PASSED"
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: devinit-macos-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
