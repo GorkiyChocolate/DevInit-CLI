@@ -13,7 +13,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::io::{Seek, SeekFrom};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::os::unix::fs::OpenOptionsExt;
 
 use std::path::{Path, PathBuf};
@@ -35,11 +35,22 @@ pub fn is_supported_tool(name: &str) -> bool {
 }
 
 fn platform() -> Result<(&'static str, &'static str), DevinitError> {
-    if std::env::consts::OS != "linux" {
-        return Err(error("Binary downloads currently support Linux only"));
-    }
+    resolve_platform(std::env::consts::OS, std::env::consts::ARCH)
+}
 
-    let arch = match std::env::consts::ARCH {
+fn resolve_platform(os: &str, arch: &str) -> Result<(&'static str, &'static str), DevinitError> {
+    let os = match os {
+        "linux" => "linux",
+        "macos" => "darwin",
+        other => {
+            return Err(error(format!(
+                "CLI tool downloads are not supported on {other}. \
+                 Supported platforms: Linux and macOS."
+            )));
+        }
+    };
+
+    let arch = match arch {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
         other => {
@@ -47,7 +58,7 @@ fn platform() -> Result<(&'static str, &'static str), DevinitError> {
         }
     };
 
-    Ok(("linux", arch))
+    Ok((os, arch))
 }
 
 fn valid_version(version: &str) -> bool {
@@ -452,7 +463,7 @@ fn tools_directory() -> Result<PathBuf, DevinitError> {
     Ok(home.join(".local/share/devinit/tools"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn open_partial_file(path: &Path, limit: u64) -> Result<(fs::File, u64), DevinitError> {
     let file = OpenOptions::new()
         .read(true)
@@ -481,10 +492,11 @@ fn open_partial_file(path: &Path, limit: u64) -> Result<(fs::File, u64), Devinit
     Ok((file, metadata.len()))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn open_partial_file(_path: &Path, _limit: u64) -> Result<(fs::File, u64), DevinitError> {
     Err(error(
-        "Resumable CLI tool downloads are currently supported on Linux only",
+        "Resumable CLI tool downloads are supported \
+        on Linux and macOS only",
     ))
 }
 
@@ -658,7 +670,7 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn partial_file_rejects_symlink() {
     use std::os::unix::fs::symlink;
@@ -679,7 +691,7 @@ fn partial_file_rejects_symlink() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn partial_file_preserves_existing_content() {
     let root = std::env::temp_dir().join(format!("devinit-part-existing-{}", std::process::id()));
@@ -729,4 +741,20 @@ fn rejects_range_exceeding_limit() {
 fn rejects_invalid_content_range() {
     assert!(parse_content_range("invalid", 1024, 8192).is_err());
     assert!(parse_content_range("bytes */4096", 1024, 8192).is_err());
+}
+
+#[test]
+fn resolves_supported_download_platforms() {
+    for (os, arch, expected) in [
+        ("linux", "x86_64", ("linux", "amd64")),
+        ("linux", "aarch64", ("linux", "arm64")),
+        ("macos", "x86_64", ("darwin", "amd64")),
+        ("macos", "aarch64", ("darwin", "arm64")),
+    ] {
+        assert_eq!(resolve_platform(os, arch).unwrap(), expected);
+    }
+
+    assert!(resolve_platform("windows", "x86_64").is_err());
+    assert!(resolve_platform("freebsd", "x86_64").is_err());
+    assert!(resolve_platform("macos", "riscv64").is_err());
 }

@@ -4,7 +4,8 @@ set -euo pipefail
 
 REPO="GorkiyChocolate/DevInit-CLI"
 BIN_NAME="devinit"
-ARCHIVE="devinit-linux-x64.tar.gz"
+OS="$(uname -s)"
+ARCH="$(uname -m)"
 
 fail() {
   printf 'Error: %s\n' "$*" >&2
@@ -22,33 +23,89 @@ in_path() {
   esac
 }
 
-for cmd in curl tar sha256sum mktemp uname install mv grep getconf; do
+for cmd in curl tar mktemp uname install mv grep; do
   command -v "$cmd" >/dev/null 2>&1 ||
     fail "Missing required command: $cmd"
 done
 
-[[ "$(uname -s)" == "Linux" ]] ||
-  fail "This installer supports Linux only."
+case "$OS" in
+  Linux)
+    command -v sha256sum >/dev/null 2>&1 ||
+      fail "sha256sum is required."
 
-case "$(uname -m)" in
-  x86_64|amd64) ;;
-  *) fail "Unsupported architecture. Only x86_64 is supported." ;;
+    command -v getconf >/dev/null 2>&1 ||
+      fail "getconf is required."
+
+    getconf GNU_LIBC_VERSION >/dev/null 2>&1 ||
+      fail "This release requires glibc-based Linux."
+
+    case "$ARCH" in
+      x86_64|amd64)
+        ARCHIVE="devinit-linux-x64.tar.gz"
+        ;;
+      *)
+        fail "Unsupported Linux architecture: $ARCH"
+        ;;
+    esac
+
+    CHECKSUM=(sha256sum)
+    MOVE_ARGS=(-fT)
+    ;;
+
+  Darwin)
+    command -v shasum >/dev/null 2>&1 ||
+      fail "shasum is required."
+
+    # Prefer native ARM64 on Apple Silicon,
+    # including terminals running under Rosetta.
+    if [[ "$ARCH" == "x86_64" ]] &&
+       [[ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" == "1" ]]; then
+      ARCH="arm64"
+    fi
+
+    case "$ARCH" in
+      arm64|aarch64)
+        ARCHIVE="devinit-macos-arm64.tar.gz"
+        ;;
+      x86_64|amd64)
+        ARCHIVE="devinit-macos-x64.tar.gz"
+        ;;
+      *)
+        fail "Unsupported macOS architecture: $ARCH"
+        ;;
+    esac
+
+    CHECKSUM=(shasum -a 256)
+    MOVE_ARGS=(-fh)
+    ;;
+
+  *)
+    fail "Unsupported operating system: $OS"
+    ;;
 esac
 
-getconf GNU_LIBC_VERSION >/dev/null 2>&1 ||
-  fail "This release requires a glibc-based Linux distribution."
+info "Platform: $OS / $ARCH"
+info "Package: $ARCHIVE"
 
 # Prefer a user installation without administrator privileges.
 # If its directory is not in PATH, use the standard system path.
 if in_path "${HOME}/.local/bin"; then
   INSTALL_DIR="${HOME}/.local/bin"
   USE_SUDO=false
-elif in_path "/usr/local/bin"; then
+elif in_path "/usr/local/bin" &&
+     [[ -d "/usr/local/bin" ]]; then
   INSTALL_DIR="/usr/local/bin"
-  USE_SUDO=true
+
+  if [[ -w "$INSTALL_DIR" ]]; then
+    USE_SUDO=false
+  else
+    USE_SUDO=true
+  fi
+elif [[ "$OS" == "Darwin" ]]; then
+  INSTALL_DIR="${HOME}/.local/bin"
+  USE_SUDO=false
 else
-  fail "Neither ~/.local/bin nor /usr/local/bin is in PATH. \
-Cannot guarantee that the devinit command will be accessible."
+  fail "Neither ~/.local/bin nor /usr/local/bin is available in PATH."
 fi
 
 DEST="${INSTALL_DIR}/${BIN_NAME}"
@@ -122,7 +179,7 @@ info "Checking SHA-256..."
 
 (
   cd "$TMP_DIR"
-  sha256sum -c --status "${ARCHIVE}.sha256"
+  "${CHECKSUM[@]}" -c "${ARCHIVE}.sha256"
 ) || fail "SHA-256 verification failed."
 
 info "Extracting DevInit..."
@@ -165,7 +222,10 @@ if [[ "$USE_SUDO" == false ]]; then
   "$STAGED" --version >/dev/null ||
     fail "Staged executable failed verification."
 
-  mv -fT -- "$STAGED" "$DEST"
+  [[ ! -L "$DEST" && ! -d "$DEST" ]] ||
+    fail "Unsafe installation destination: $DEST"
+
+  mv "${MOVE_ARGS[@]}" -- "$STAGED" "$DEST"
 else
   command -v sudo >/dev/null 2>&1 ||
     fail "sudo is required for system installation."
@@ -182,7 +242,10 @@ else
   "$STAGED" --version >/dev/null ||
     fail "Staged executable failed verification."
 
-  sudo mv -fT -- "$STAGED" "$DEST"
+  [[ ! -L "$DEST" && ! -d "$DEST" ]] ||
+    fail "Unsafe installation destination: $DEST"
+
+  sudo mv "${MOVE_ARGS[@]}" -- "$STAGED" "$DEST"
 fi
 
 STAGED=""
@@ -192,3 +255,10 @@ info "DevInit installed successfully."
 "$DEST" --version
 
 info "Installation path: $DEST"
+
+
+if ! in_path "$INSTALL_DIR"; then
+  info "Installation directory is not in PATH."
+  printf 'Add this line to your shell profile:\n'
+  printf 'export PATH="$HOME/.local/bin:$PATH"\n'
+fi
